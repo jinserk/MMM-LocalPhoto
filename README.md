@@ -54,6 +54,7 @@ Put your files in `MMM-LocalPhoto/media/`, or point `mediaDir` at any folder.
 | `absoluteOptions` | see source | `{ enabled, side: "horizontal"\|"vertical", size, blurContainer: { width, height } }` for `absolute`. |
 | `displayOrder` | `"random_dedupe"` | `random_dedupe`, `random`, `newest_first`, `oldest_first` (by file modification time). |
 | `video.muted` | `true` | Browsers only autoplay muted videos. |
+| `video.volume` | `0` | Play videos with sound at this volume, `0`–`1` (e.g. `0.2`). `0` keeps `video.muted`. A browser can override it with `?videoVolume=0.2` in its URL. Autoplay with sound needs a browser that allows it (Chromium: `--autoplay-policy=no-user-gesture-required`); else the video plays muted. The video file must have a sound track. |
 | `video.loop` | `false` | Loop a video until `displayDurationSeconds` or the cap is reached, whichever is longer. |
 | `video.maxDurationSeconds` | `300` | Longest time one video plays before moving on. |
 | `video.switchDelayMs` | `null` | Pause between two videos, so the previous video's hardware decoder is released before the next one starts. `null`: 1000 ms with the canvas renderer, 0 otherwise. |

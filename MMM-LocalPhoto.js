@@ -45,6 +45,10 @@ Module.register("MMM-LocalPhoto", {
 		video: {
 			autoplay: true,
 			muted: true, // browsers only autoplay muted videos
+			// 0..1: play with sound at this volume (e.g. 0.2). A browser can override it
+			// with ?videoVolume=0.2 in its own URL. It needs a browser that may autoplay
+			// with sound (Chromium: --autoplay-policy=no-user-gesture-required).
+			volume: 0,
 			loop: false,
 			controls: false,
 			preload: "metadata",
@@ -95,6 +99,7 @@ Module.register("MMM-LocalPhoto", {
 		this.applyBlur = this.resolveApplyBlur();
 		this.edgeFade = this.resolveEdgeFade();
 		this.videoPlayer = this.resolveVideoPlayer();
+		this.videoVolume = this.resolveVideoVolume();
 		this.fadeDims = null; // size of the item shown, for the edge fade
 		this.bitmap = null; // last photo drawn in canvas mode (for redraw on resize)
 		let t = null;
@@ -133,6 +138,13 @@ Module.register("MMM-LocalPhoto", {
 		if (p === "browser" || p === "native") return p;
 		Log.warn(`${this.name}: unknown videoPlayer "${p}" (use "browser" or "native"); using browser`);
 		return "browser";
+	},
+
+	/** Video volume 0..1 (0 = muted): ?videoVolume= in this page's URL, else the config. */
+	resolveVideoVolume () {
+		const raw = new URLSearchParams(location.search).get("videoVolume") ?? this.config.video.volume;
+		const n = parseFloat(raw);
+		return Number.isFinite(n) && n > 0 ? Math.min(n, 1) : 0;
 	},
 
 	/** Blurred backdrop on or off: ?applyBlur= in this page's URL, else the config. */
@@ -258,8 +270,9 @@ Module.register("MMM-LocalPhoto", {
 		video.className = "video-current";
 		video.style.display = "none";
 		video.preload = this.config.video.preload;
-		video.muted = this.config.video.muted;
-		if (this.config.video.muted) video.setAttribute("muted", ""); // needed for autoplay
+		video.muted = this.videoVolume > 0 ? false : this.config.video.muted;
+		if (video.muted) video.setAttribute("muted", ""); // needed for autoplay
+		if (this.videoVolume > 0) video.volume = this.videoVolume;
 		video.controls = this.config.video.controls;
 		video.setAttribute("playsinline", "");
 		if (this.renderer === "canvas") {
@@ -445,7 +458,14 @@ Module.register("MMM-LocalPhoto", {
 			}, this.transitionMs());
 			this.updateAttribution(item);
 			this.updateInfo(item);
-			if (v.autoplay) video.play().catch(() => {});
+			if (v.autoplay) {
+				video.play().catch(() => {
+					// not allowed to autoplay with sound here: play muted instead
+					if (token !== this.playToken || video.muted) return;
+					video.muted = true;
+					video.play().catch(() => {});
+				});
+			}
 		};
 		video.onended = () => {
 			if (token === this.playToken && !v.loop) this.next();
