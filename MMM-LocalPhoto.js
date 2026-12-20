@@ -34,7 +34,7 @@ Module.register("MMM-LocalPhoto", {
 		},
 		// Blurred, gray, dimmed copy of the photo or video behind it (fills the empty
 		// space). A browser can override it with ?applyBlur=true in its own URL.
-		// When it is on, edgeFade is off (it fades into black).
+		// With it, edgeFade fades the photo into this backdrop instead of black.
 		applyBlur: false,
 		// Soft fade where a photo meets the black bars (fit-display; videos are
 		// shown without it): 0 (off), "5%" of the photo's shorter side, or pixels
@@ -93,7 +93,7 @@ Module.register("MMM-LocalPhoto", {
 		this.mediaMode = this.normalizeMode();
 		this.renderer = this.resolveRenderer();
 		this.applyBlur = this.resolveApplyBlur();
-		this.edgeFade = this.applyBlur ? null : this.resolveEdgeFade();
+		this.edgeFade = this.resolveEdgeFade();
 		this.videoPlayer = this.resolveVideoPlayer();
 		this.fadeDims = null; // size of the item shown, for the edge fade
 		this.bitmap = null; // last photo drawn in canvas mode (for redraw on resize)
@@ -281,7 +281,7 @@ Module.register("MMM-LocalPhoto", {
 			vb.style.display = "none";
 			host.insertBefore(vb, video);
 		}
-		if (this.edgeFade && !(this.config.displayStyle === "absolute" && this.config.absoluteOptions?.enabled)) {
+		if (this.edgeFade && !this.applyBlur && !(this.config.displayStyle === "absolute" && this.config.absoluteOptions?.enabled)) {
 			// four thin canvases (black to transparent) over the item's edges
 			const fade = document.createElement("div");
 			fade.className = "edge-fade";
@@ -540,44 +540,60 @@ Module.register("MMM-LocalPhoto", {
 	hideEdgeFade () {
 		const fade = this.wrapper?.querySelector(".edge-fade");
 		if (fade) fade.style.display = "none";
+		this.maskEdges(null);
 		this.fadeDims = null;
 	},
 
-	/** Put the edge fade over the on-screen rectangle of an item of size mw x mh. */
-	placeEdgeFade (mw, mh) {
-		const fade = this.wrapper?.querySelector(".edge-fade");
-		if (!fade) return;
-		this.fadeDims = [mw, mh];
+	/**
+	 * Where the edge fade goes for an item of size mw x mh: the faded sides, the
+	 * item's on-screen rectangle (x0, y0, w, h) and the fade width. null if no
+	 * edge meets an empty bar (same aspect ratio as the screen, or cover).
+	 */
+	edgeFadeGeometry (mw, mh) {
 		const bw = this.wrapper.clientWidth, bh = this.wrapper.clientHeight;
-		if (!mw || !mh || !bw || !bh) {
-			fade.style.display = "none";
-			return;
-		}
+		if (!mw || !mh || !bw || !bh) return null;
 		// same fit as the photo/video: cover (wallpaper, fill) or contain
 		const style = this.config.displayStyle;
 		const k = style === "wallpaper" || style === "fill" ? Math.max(bw / mw, bh / mh) : Math.min(bw / mw, bh / mh);
-		// only edges that meet a black bar fade; an item that fills the screen
-		// (same aspect ratio, or cover) has none
 		const barX = (bw - mw * k) / 2, barY = (bh - mh * k) / 2;
 		const sides = { left: barX >= 2, right: barX >= 2, top: barY >= 2, bottom: barY >= 2 };
-		if (!sides.left && !sides.top) {
+		if (!sides.left && !sides.top) return null;
+		const x0 = sides.left ? barX : 0, y0 = sides.top ? barY : 0;
+		const w = bw - 2 * x0, h = bh - 2 * y0;
+		const f = this.edgeFade;
+		const size = Math.round(Math.min(f.pct ? Math.min(w, h) * f.pct / 100 : f.px, Math.min(w, h) / 2));
+		return size < 1 ? null : { sides, x0, y0, w, h, size };
+	},
+
+	/**
+	 * Fade the edges of an item of size mw x mh: over a black background with
+	 * black overlays, over the blurred backdrop (applyBlur) with a mask on the
+	 * photo, so its edges melt into the backdrop.
+	 */
+	placeEdgeFade (mw, mh) {
+		if (!this.edgeFade || !this.wrapper) return;
+		if (this.config.displayStyle === "absolute" && this.config.absoluteOptions?.enabled) return;
+		this.fadeDims = [mw, mh];
+		const g = this.edgeFadeGeometry(mw, mh);
+		if (this.applyBlur) {
+			this.maskEdges(g);
+			return;
+		}
+		const fade = this.wrapper.querySelector(".edge-fade");
+		if (!fade) return;
+		if (!g) {
 			fade.style.display = "none";
 			return;
 		}
 		// whole pixels, 1 px wider on the faded sides: the item may sit at a
 		// sub-pixel position, and its outermost pixels must stay covered
-		const x0 = sides.left ? Math.max(0, Math.floor(barX) - 1) : 0;
-		const y0 = sides.top ? Math.max(0, Math.floor(barY) - 1) : 0;
-		const w = bw - 2 * x0, h = bh - 2 * y0;
-		const f = this.edgeFade;
-		const size = Math.round(Math.min(f.pct ? Math.min(w, h) * f.pct / 100 : f.px, Math.min(w, h) / 2));
-		if (size < 1) {
-			fade.style.display = "none";
-			return;
-		}
+		const x0 = g.sides.left ? Math.max(0, Math.floor(g.x0) - 1) : 0;
+		const y0 = g.sides.top ? Math.max(0, Math.floor(g.y0) - 1) : 0;
+		const w = this.wrapper.clientWidth - 2 * x0, h = this.wrapper.clientHeight - 2 * y0;
+		const size = g.size;
 		Object.assign(fade.style, { display: "block", left: `${x0}px`, top: `${y0}px`, width: `${w}px`, height: `${h}px` });
 		fade.style.setProperty("--fade", `${size}px`);
-		for (const c of fade.children) c.style.display = sides[c.className] ? "block" : "none";
+		for (const c of fade.children) c.style.display = g.sides[c.className] ? "block" : "none";
 		if (size === this.fadeSize) return;
 		this.fadeSize = size;
 		// ramp: opaque black at the outer edge, eased to transparent inside
@@ -594,6 +610,36 @@ Module.register("MMM-LocalPhoto", {
 			}
 			ctx.putImageData(img, 0, 0);
 		}
+	},
+
+	/** applyBlur: CSS mask on the photo, transparent at its faded edges (same eased ramp). null clears it. */
+	maskEdges (g) {
+		const pc = this.wrapper?.querySelector(".photo-current");
+		if (!pc) return;
+		if (!g) {
+			pc.style.maskImage = "none";
+			return;
+		}
+		// one axis: transparent at both ends of the item, opaque inside
+		const axis = (dir, start, length) => {
+			const stops = [];
+			for (let i = 0; i <= 6; i++) {
+				const t = i / 6, a = (t * t * (3 - 2 * t)).toFixed(3);
+				stops.push(`rgba(0,0,0,${a}) ${(start + t * g.size).toFixed(1)}px`);
+			}
+			for (let i = 6; i >= 0; i--) {
+				const t = i / 6, a = (t * t * (3 - 2 * t)).toFixed(3);
+				stops.push(`rgba(0,0,0,${a}) ${(start + length - t * g.size).toFixed(1)}px`);
+			}
+			return `linear-gradient(${dir}, ${stops.join(", ")})`;
+		};
+		const masks = [];
+		if (g.sides.left) masks.push(axis("to right", g.x0, g.w));
+		if (g.sides.top) masks.push(axis("to bottom", g.y0, g.h));
+		pc.style.maskImage = masks.join(", ");
+		pc.style.maskComposite = "intersect";
+		pc.style.maskRepeat = "no-repeat";
+		pc.style.maskSize = "100% 100%";
 	},
 
 	/** Free the hidden photo's memory (decoded image, canvas, texture) while a video plays. */
