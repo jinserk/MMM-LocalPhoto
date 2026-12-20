@@ -30,7 +30,10 @@ Module.register("MMM-LocalPhoto", {
 			size: 400,
 			blurContainer: { width: 500, height: 500 }
 		},
-		applyBlur: false, // blurred copy of the photo behind it (fills empty space)
+		// Blurred, dimmed copy of the photo or video behind it (fills the empty
+		// space). A browser can override it with ?applyBlur=true in its own URL.
+		// When it is on, edgeFade is off (it fades into black).
+		applyBlur: false,
 		// Soft fade where a photo meets the black bars (fit-display; videos are
 		// shown without it): 0 (off), "5%" of the photo's shorter side, or pixels
 		// (e.g. 40). Photos that fill the screen aren't faded. A browser can
@@ -87,7 +90,8 @@ Module.register("MMM-LocalPhoto", {
 
 		this.mediaMode = this.normalizeMode();
 		this.renderer = this.resolveRenderer();
-		this.edgeFade = this.resolveEdgeFade();
+		this.applyBlur = this.resolveApplyBlur();
+		this.edgeFade = this.applyBlur ? null : this.resolveEdgeFade();
 		this.videoPlayer = this.resolveVideoPlayer();
 		this.fadeDims = null; // size of the item shown, for the edge fade
 		this.bitmap = null; // last photo drawn in canvas mode (for redraw on resize)
@@ -127,6 +131,13 @@ Module.register("MMM-LocalPhoto", {
 		if (p === "browser" || p === "native") return p;
 		Log.warn(`${this.name}: unknown videoPlayer "${p}" (use "browser" or "native"); using browser`);
 		return "browser";
+	},
+
+	/** Blurred backdrop on or off: ?applyBlur= in this page's URL, else the config. */
+	resolveApplyBlur () {
+		const fromUrl = new URLSearchParams(location.search).get("applyBlur");
+		if (fromUrl === null) return Boolean(this.config.applyBlur);
+		return ["1", "true", "on", "yes"].includes(fromUrl.toLowerCase());
 	},
 
 	/** Edge fade width: ?edgeFade= in this page's URL, else the config. { pct } or { px }, or null (off). */
@@ -207,7 +218,7 @@ Module.register("MMM-LocalPhoto", {
 
 	getDom () {
 		const wrapper = document.createElement("div");
-		wrapper.className = `MMM-LocalPhoto ${this.config.displayStyle}${this.renderer === "canvas" ? " canvas-renderer" : ""}`;
+		wrapper.className = `MMM-LocalPhoto ${this.config.displayStyle}${this.renderer === "canvas" ? " canvas-renderer" : ""}${this.applyBlur ? " blur-on" : ""}`;
 		wrapper.style.setProperty("--transition-duration", `${this.config.transitionDurationSeconds || 2}s`);
 		this.wrapper = wrapper;
 
@@ -225,7 +236,7 @@ Module.register("MMM-LocalPhoto", {
 			const opts = this.config.absoluteOptions;
 			wrapper.classList.add(opts.side);
 			wrapper.style.setProperty(opts.side === "horizontal" ? "--absolute-width" : "--absolute-height", `${opts.size || 400}px`);
-			if (this.config.applyBlur) {
+			if (this.applyBlur) {
 				host = document.createElement("div");
 				host.className = "blur-enabled";
 				if (opts.blurContainer) {
@@ -238,7 +249,7 @@ Module.register("MMM-LocalPhoto", {
 
 		const photoBack = document.createElement("div");
 		photoBack.className = "photo-back";
-		if (!this.config.applyBlur) photoBack.style.visibility = "hidden";
+		if (!this.applyBlur) photoBack.style.visibility = "hidden";
 		const photoCurrent = document.createElement("div");
 		photoCurrent.className = "photo-current";
 		const video = document.createElement("video");
@@ -261,6 +272,13 @@ Module.register("MMM-LocalPhoto", {
 			this.bitmap = null;
 		}
 		host.append(photoBack, photoCurrent, video);
+		if (this.applyBlur) {
+			// blurred copy of the playing video (see drawVideoBack)
+			const vb = document.createElement("canvas");
+			vb.className = "video-back";
+			vb.style.display = "none";
+			host.insertBefore(vb, video);
+		}
 		if (this.edgeFade && !(this.config.displayStyle === "absolute" && this.config.absoluteOptions?.enabled)) {
 			// four thin canvases (black to transparent) over the item's edges
 			const fade = document.createElement("div");
@@ -410,6 +428,7 @@ Module.register("MMM-LocalPhoto", {
 			photoCurrent.style.display = "none";
 			photoBack.style.display = "none";
 			video.style.display = "block";
+			this.drawVideoBack(video, token);
 			this.releasePhotoLayers();
 			this.hideEdgeFade();
 			this.updateAttribution(item);
@@ -452,6 +471,8 @@ Module.register("MMM-LocalPhoto", {
 			video.removeAttribute("src");
 			video.load(); // release the decoder
 			video.style.display = "none";
+			const vb = w.querySelector(".video-back");
+			if (vb) vb.style.display = "none";
 			photoCurrent.style.display = "block";
 			photoBack.style.display = "block";
 
@@ -490,6 +511,36 @@ Module.register("MMM-LocalPhoto", {
 			this.advanceAfter(1000, token);
 		};
 		img.src = url;
+	},
+
+	/**
+	 * applyBlur for videos: redraw a small, blurred, darkened copy of the video
+	 * about 10 times a second (the same look as the photo backdrop) until the
+	 * next item starts. CSS scales it up to the screen.
+	 */
+	drawVideoBack (video, token) {
+		const vb = this.wrapper?.querySelector(".video-back");
+		if (!vb) return;
+		const box = vb.parentElement.getBoundingClientRect();
+		vb.width = Math.max(1, Math.round(box.width / 4));
+		vb.height = Math.max(1, Math.round(box.height / 4));
+		vb.style.display = "block";
+		const ctx = vb.getContext("2d");
+		let last = 0;
+		const draw = (now) => {
+			if (token !== this.playToken || vb.style.display === "none") return;
+			if (now - last >= 100 && video.videoWidth) {
+				last = now;
+				const iw = video.videoWidth, ih = video.videoHeight;
+				const k = Math.max(vb.width / iw, vb.height / ih);
+				ctx.filter = "blur(3px) brightness(40%)";
+				ctx.drawImage(video, (vb.width - iw * k) / 2, (vb.height - ih * k) / 2, iw * k, ih * k);
+				ctx.filter = "none";
+			}
+			if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(draw);
+			else requestAnimationFrame(draw);
+		};
+		draw(performance.now()); // first frame now
 	},
 
 	/** Videos are shown without the edge fade; the next photo brings it back. */
@@ -624,7 +675,7 @@ Module.register("MMM-LocalPhoto", {
 
 		// blurred, darkened copy behind it (applyBlur), drawn small and scaled up by CSS
 		const bc = w.querySelector(".photo-back canvas");
-		if (bc && this.config.applyBlur) {
+		if (bc && this.applyBlur) {
 			const bb = bc.getBoundingClientRect();
 			const bw = Math.max(1, Math.round(bb.width / 4)), bh = Math.max(1, Math.round(bb.height / 4));
 			bc.width = bw;
