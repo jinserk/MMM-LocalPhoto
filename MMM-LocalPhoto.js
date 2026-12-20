@@ -275,7 +275,7 @@ Module.register("MMM-LocalPhoto", {
 		}
 		host.append(photoBack, photoCurrent, video);
 		if (this.applyBlur) {
-			// blurred copy of the playing video (see drawVideoBack)
+			// blurred still of the playing video (see drawVideoBack)
 			const vb = document.createElement("canvas");
 			vb.className = "video-back";
 			vb.style.display = "none";
