@@ -43,10 +43,10 @@
 	z-index: 0;
 }
 
-/* blurred, dimmed copy behind the photo (applyBlur) */
+/* blurred, gray, dimmed copy behind the photo (applyBlur) */
 .MMM-LocalPhoto .photo-back {
 	background-size: cover;
-	filter: blur(10px) brightness(40%);
+	filter: blur(10px) grayscale(100%) brightness(40%);
 	transform: scale(1.05); /* hide the blur's soft edge */
 }
 

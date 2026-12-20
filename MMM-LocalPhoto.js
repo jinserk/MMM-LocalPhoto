@@ -6,6 +6,8 @@
  */
 const LOCALPHOTO_VIDEO_EXTS = new Set(["mp4", "webm", "ogg", "ogv", "mov", "m4v", "mkv"]);
 const LOCALPHOTO_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "svg"]);
+// applyBlur backdrop drawn into a small canvas (same look as .photo-back in the CSS)
+const LOCALPHOTO_BACKDROP_FILTER = "blur(3px) grayscale(100%) brightness(40%)";
 
 Module.register("MMM-LocalPhoto", {
 	defaults: {
@@ -30,7 +32,7 @@ Module.register("MMM-LocalPhoto", {
 			size: 400,
 			blurContainer: { width: 500, height: 500 }
 		},
-		// Blurred, dimmed copy of the photo or video behind it (fills the empty
+		// Blurred, gray, dimmed copy of the photo or video behind it (fills the empty
 		// space). A browser can override it with ?applyBlur=true in its own URL.
 		// When it is on, edgeFade is off (it fades into black).
 		applyBlur: false,
@@ -514,7 +516,7 @@ Module.register("MMM-LocalPhoto", {
 	},
 
 	/**
-	 * applyBlur for videos: redraw a small, blurred, darkened copy of the video
+	 * applyBlur for videos: redraw a small, blurred, gray, darkened copy of the video
 	 * about 10 times a second (the same look as the photo backdrop) until the
 	 * next item starts. CSS scales it up to the screen.
 	 */
@@ -533,7 +535,7 @@ Module.register("MMM-LocalPhoto", {
 				last = now;
 				const iw = video.videoWidth, ih = video.videoHeight;
 				const k = Math.max(vb.width / iw, vb.height / ih);
-				ctx.filter = "blur(3px) brightness(40%)";
+				ctx.filter = LOCALPHOTO_BACKDROP_FILTER;
 				ctx.drawImage(video, (vb.width - iw * k) / 2, (vb.height - ih * k) / 2, iw * k, ih * k);
 				ctx.filter = "none";
 			}
@@ -673,7 +675,7 @@ Module.register("MMM-LocalPhoto", {
 		ctx.drawImage(src, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
 		this.placeEdgeFade(iw, ih);
 
-		// blurred, darkened copy behind it (applyBlur), drawn small and scaled up by CSS
+		// blurred, gray, darkened copy behind it (applyBlur), drawn small and scaled up by CSS
 		const bc = w.querySelector(".photo-back canvas");
 		if (bc && this.applyBlur) {
 			const bb = bc.getBoundingClientRect();
@@ -682,7 +684,7 @@ Module.register("MMM-LocalPhoto", {
 			bc.height = bh;
 			const b = bc.getContext("2d");
 			const k = Math.max(bw / iw, bh / ih);
-			b.filter = "blur(3px) brightness(40%)";
+			b.filter = LOCALPHOTO_BACKDROP_FILTER;
 			b.drawImage(src, (bw - iw * k) / 2, (bh - ih * k) / 2, iw * k, ih * k);
 			b.filter = "none";
 		}
