@@ -36,6 +36,10 @@ Module.register("MMM-LocalPhoto", {
 		// space). A browser can override it with ?applyBlur=true in its own URL.
 		// With it, edgeFade fades the photo into this backdrop instead of black.
 		applyBlur: false,
+		// true: the old item fades out over the new one (photos and videos). Two
+		// items are in memory during the fade, so leave it off on small devices.
+		// A browser can override it with ?crossfade=true in its own URL.
+		crossfade: false,
 		// Soft fade where a photo meets the black bars (fit-display; videos are
 		// shown without it): 0 (off), "5%" of the photo's shorter side, or pixels
 		// (e.g. 40). Photos that fill the screen aren't faded. A browser can
@@ -96,7 +100,10 @@ Module.register("MMM-LocalPhoto", {
 
 		this.mediaMode = this.normalizeMode();
 		this.renderer = this.resolveRenderer();
-		this.applyBlur = this.resolveApplyBlur();
+		this.applyBlur = this.urlBool("applyBlur", this.config.applyBlur);
+		this.crossfade = this.urlBool("crossfade", this.config.crossfade);
+		this.outgoing = null; // the item that fades out (crossfade)
+		this.shownVideo = null; // the <video> on screen (crossfade)
 		this.edgeFade = this.resolveEdgeFade();
 		this.videoPlayer = this.resolveVideoPlayer();
 		this.videoVolume = this.resolveVideoVolume();
@@ -147,10 +154,10 @@ Module.register("MMM-LocalPhoto", {
 		return Number.isFinite(n) && n > 0 ? Math.min(n, 1) : 0;
 	},
 
-	/** Blurred backdrop on or off: ?applyBlur= in this page's URL, else the config. */
-	resolveApplyBlur () {
-		const fromUrl = new URLSearchParams(location.search).get("applyBlur");
-		if (fromUrl === null) return Boolean(this.config.applyBlur);
+	/** On/off option: ?name= in this page's URL ("true", "1", "on", "yes"), else `fallback` (the config). */
+	urlBool (name, fallback) {
+		const fromUrl = new URLSearchParams(location.search).get(name);
+		if (fromUrl === null) return Boolean(fallback);
 		return ["1", "true", "on", "yes"].includes(fromUrl.toLowerCase());
 	},
 
@@ -266,15 +273,9 @@ Module.register("MMM-LocalPhoto", {
 		if (!this.applyBlur) photoBack.style.visibility = "hidden";
 		const photoCurrent = document.createElement("div");
 		photoCurrent.className = "photo-current";
-		const video = document.createElement("video");
-		video.className = "video-current";
-		video.style.display = "none";
-		video.preload = this.config.video.preload;
-		video.muted = this.videoVolume > 0 ? false : this.config.video.muted;
-		if (video.muted) video.setAttribute("muted", ""); // needed for autoplay
-		if (this.videoVolume > 0) video.volume = this.videoVolume;
-		video.controls = this.config.video.controls;
-		video.setAttribute("playsinline", "");
+		const video = this.createVideo();
+		this.finishOutgoing();
+		this.shownVideo = null;
 		if (this.renderer === "canvas") {
 			// Chromium in low-memory mode (<= 512 MB RAM) draws page content with
 			// 16 shades per channel; canvases keep full 8-bit colour.
@@ -324,6 +325,20 @@ Module.register("MMM-LocalPhoto", {
 		return wrapper;
 	},
 
+	/** A hidden <video> element with the configured options. */
+	createVideo () {
+		const video = document.createElement("video");
+		video.className = "video-current";
+		video.style.display = "none";
+		video.preload = this.config.video.preload;
+		video.muted = this.videoVolume > 0 ? false : this.config.video.muted;
+		if (video.muted) video.setAttribute("muted", ""); // needed for autoplay
+		if (this.videoVolume > 0) video.volume = this.videoVolume;
+		video.controls = this.config.video.controls;
+		video.setAttribute("playsinline", "");
+		return video;
+	},
+
 	/** Pick the next item and show it. */
 	next () {
 		clearTimeout(this.timer);
@@ -370,11 +385,24 @@ Module.register("MMM-LocalPhoto", {
 	},
 
 	playInBrowser (item, token) {
-		const video = this.wrapper.querySelector(".video-current");
+		let video = this.wrapper.querySelector(".video-current");
 		const v = this.config.video;
 
 		// Fallback in case the video never loads or reports no duration.
 		this.advanceAfter(this.config.displayDurationSeconds * 1000, token);
+
+		if (this.crossfade) {
+			// video after video: load the new one in a second element (before the
+			// old one, so the old one stays on top) while the old one plays on
+			if (!video || video === this.shownVideo) {
+				const next = this.createVideo();
+				if (video) video.before(next);
+				else (this.wrapper.querySelector(".video-back") || this.wrapper.querySelector(".photo-current")).after(next);
+				video = next;
+			}
+			this.loadVideo(item, token);
+			return;
+		}
 
 		// Video after video: drop the previous one first, so two hardware
 		// decoders don't hold GPU memory at the same time.
@@ -396,7 +424,7 @@ Module.register("MMM-LocalPhoto", {
 	 */
 	async playNative (item, token) {
 		const video = this.wrapper.querySelector(".video-current");
-		if (video.getAttribute("src")) {
+		if (video?.getAttribute("src")) {
 			video.pause();
 			video.removeAttribute("src");
 			video.load(); // release the browser's decoder for the player
@@ -440,22 +468,31 @@ Module.register("MMM-LocalPhoto", {
 		};
 		video.onloadeddata = () => {
 			if (token !== this.playToken) return;
-			// fade the video (and its backdrop) in over the photo, then drop the photo
 			const vb = w.querySelector(".video-back");
+			const dropPhoto = () => {
+				photoCurrent.style.display = "none";
+				photoBack.style.display = "none";
+				this.releasePhotoLayers();
+			};
+			if (this.crossfade) {
+				// the old photo or video fades out over this one (at full strength)
+				this.beginOutgoing();
+				dropPhoto();
+				video.classList.remove("fade-in", "fade-out");
+				vb?.classList.remove("fade-in", "fade-out");
+				this.shownVideo = video;
+			} else {
+				// fade the video (and its backdrop) in over the photo, then drop the photo
+				this.fade("fade-in", video, vb);
+				setTimeout(() => token === this.playToken && dropPhoto(), this.transitionMs());
+			}
 			video.style.display = "block";
 			this.drawVideoBack(video);
-			this.fade("fade-in", video, vb);
 			// the black-background edge fade is for photos only
 			const overlay = w.querySelector(".edge-fade");
 			if (overlay) overlay.style.display = "none";
 			this.fadeDims = null;
 			if (this.applyBlur) this.placeEdgeFade(video.videoWidth, video.videoHeight, ".video-current");
-			setTimeout(() => {
-				if (token !== this.playToken) return;
-				photoCurrent.style.display = "none";
-				photoBack.style.display = "none";
-				this.releasePhotoLayers();
-			}, this.transitionMs());
 			this.updateAttribution(item);
 			this.updateInfo(item);
 			if (v.autoplay) {
@@ -491,7 +528,6 @@ Module.register("MMM-LocalPhoto", {
 	showPhoto (item) {
 		const token = ++this.playToken;
 		const w = this.wrapper;
-		const video = w.querySelector(".video-current");
 		const photoCurrent = w.querySelector(".photo-current");
 		const photoBack = w.querySelector(".photo-back");
 		const url = this.mediaUrl(item);
@@ -500,17 +536,20 @@ Module.register("MMM-LocalPhoto", {
 		img.onload = () => {
 			if (token !== this.playToken) return;
 			const vb = w.querySelector(".video-back");
+			// crossfade: the old photo or video fades out over this photo
+			const crossed = this.beginOutgoing();
+			this.fadeInPhoto = !crossed;
+			const video = w.querySelector(".video-current");
 			const stopVideo = () => {
-				video.pause();
-				video.removeAttribute("src");
-				video.load(); // release the decoder
-				video.style.display = "none";
+				if (video) {
+					this.stopVideoElement(video);
+					video.classList.remove("fade-in", "fade-out");
+				}
 				if (vb) vb.style.display = "none";
-				video.classList.remove("fade-in", "fade-out");
 				vb?.classList.remove("fade-in", "fade-out");
 				this.maskEdges(null, ".video-current");
 			};
-			if (video.style.display === "block") {
+			if (!this.crossfade && video?.style.display === "block") {
 				// fade the video out over the new photo, then release the decoder
 				this.fade("fade-out", video, vb);
 				setTimeout(() => token === this.playToken && stopVideo(), this.transitionMs());
@@ -542,7 +581,7 @@ Module.register("MMM-LocalPhoto", {
 				photoCurrent.style.backgroundSize = this.config.displayStyle === "absolute"
 					? "100% 100%"
 					: this.config.displayStyle === "wallpaper" || this.config.displayStyle === "fill" ? "cover" : "contain";
-				photoCurrent.classList.add("animated");
+				if (this.fadeInPhoto) photoCurrent.classList.add("animated");
 				this.placeEdgeFade(img.naturalWidth, img.naturalHeight);
 				this.updateAttribution(item);
 				this.updateInfo(item);
@@ -576,6 +615,71 @@ Module.register("MMM-LocalPhoto", {
 		ctx.filter = LOCALPHOTO_BACKDROP_FILTER;
 		ctx.drawImage(video, (vb.width - iw * k) / 2, (vb.height - ih * k) / 2, iw * k, ih * k);
 		ctx.filter = "none";
+	},
+
+	/** Stop a <video> and release its decoder. */
+	stopVideoElement (video) {
+		video.pause();
+		video.removeAttribute("src");
+		video.load();
+		video.style.display = "none";
+	},
+
+	/**
+	 * crossfade: put what is on screen now (the photo layers, or the playing
+	 * video with its backdrop) into a layer on top, and fade that layer out
+	 * while the new item shows below it at full strength. The video keeps
+	 * playing during the fade. Returns false if nothing was on screen.
+	 */
+	beginOutgoing () {
+		if (!this.crossfade || !this.wrapper) return false;
+		this.finishOutgoing();
+		const w = this.wrapper;
+		const photoCurrent = w.querySelector(".photo-current");
+		if (!photoCurrent) return false;
+		const out = document.createElement("div");
+		out.className = "outgoing";
+		const vb = w.querySelector(".video-back");
+		const video = this.shownVideo;
+		if (video) {
+			if (vb && vb.style.display !== "none") out.appendChild(this.cloneLayer(vb));
+			video.classList.remove("fade-in", "fade-out");
+			video.classList.replace("video-current", "video-outgoing"); // not found as the current video any more
+			out.appendChild(video); // moved in the same task, so it keeps playing
+			this.shownVideo = null;
+		} else if (photoCurrent.style.display !== "none" && (photoCurrent.style.backgroundImage || this.bitmap)) {
+			for (const el of [w.querySelector(".photo-back"), photoCurrent, w.querySelector(".edge-fade")]) {
+				if (el && el.style.display !== "none") out.appendChild(this.cloneLayer(el));
+			}
+		}
+		if (!out.childElementCount) return false;
+		photoCurrent.parentElement.appendChild(out);
+		this.fade("fade-out", out);
+		this.outgoing = { out, video, timer: setTimeout(() => this.finishOutgoing(), this.transitionMs()) };
+		return true;
+	},
+
+	/** End the crossfade: remove the old layer and release its video decoder. */
+	finishOutgoing () {
+		if (!this.outgoing) return;
+		clearTimeout(this.outgoing.timer);
+		if (this.outgoing.video) this.stopVideoElement(this.outgoing.video);
+		this.outgoing.out.remove();
+		this.outgoing = null;
+	},
+
+	/** Copy of a layer for the crossfade, with its canvas pixels and without its fade animation. */
+	cloneLayer (el) {
+		const copy = el.cloneNode(true);
+		copy.classList.remove("animated", "fade-in", "fade-out");
+		const from = el.tagName === "CANVAS" ? [el] : [...el.querySelectorAll("canvas")];
+		const to = copy.tagName === "CANVAS" ? [copy] : [...copy.querySelectorAll("canvas")];
+		from.forEach((c, i) => {
+			to[i].width = c.width;
+			to[i].height = c.height;
+			if (c.width && c.height) to[i].getContext("2d").drawImage(c, 0, 0);
+		});
+		return copy;
 	},
 
 	/** Restart a fade animation ("fade-in" or "fade-out") on the given elements. */
@@ -698,7 +802,8 @@ Module.register("MMM-LocalPhoto", {
 		if (this.renderer === "canvas") {
 			if (this.bitmap?.close) this.bitmap.close();
 			this.bitmap = null;
-			for (const c of w.querySelectorAll(".photo-current canvas, .photo-back canvas")) {
+			for (const c of [w.querySelector(".photo-current canvas"), w.querySelector(".photo-back canvas")]) {
+				if (!c) continue;
 				c.width = 1;
 				c.height = 1;
 			}
@@ -728,7 +833,7 @@ Module.register("MMM-LocalPhoto", {
 			if (this.bitmap && this.bitmap !== src && this.bitmap.close) this.bitmap.close();
 			this.bitmap = src;
 			this.drawPhoto(src);
-			pc.classList.add("animated");
+			if (this.fadeInPhoto) pc.classList.add("animated");
 			this.updateAttribution(item);
 			this.updateInfo(item);
 		});

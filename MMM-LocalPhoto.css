@@ -69,7 +69,8 @@
 	transform: scale(1.05); /* hide the blur's soft edge */
 }
 
-.MMM-LocalPhoto.blur-on .video-current {
+.MMM-LocalPhoto.blur-on .video-current,
+.MMM-LocalPhoto.blur-on .video-outgoing {
 	background: transparent; /* show the blurred copy beside the video */
 }
 
@@ -95,6 +96,14 @@
 	to { opacity: 1; }
 }
 
+/* crossfade: the old item, on top, fading out */
+.MMM-LocalPhoto .outgoing {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	pointer-events: none;
+}
+
 /* photo <-> video transitions */
 .MMM-LocalPhoto .fade-in {
 	animation: localphoto-fade var(--transition-duration, 2s) forwards;
@@ -110,7 +119,8 @@
 }
 
 /* video */
-.MMM-LocalPhoto .video-current {
+.MMM-LocalPhoto .video-current,
+.MMM-LocalPhoto .video-outgoing {
 	position: absolute;
 	inset: 0;
 	width: 100%;
@@ -121,7 +131,8 @@
 	transform: translateZ(0); /* GPU compositing */
 }
 
-.MMM-LocalPhoto.fit-display .video-current {
+.MMM-LocalPhoto.fit-display .video-current,
+.MMM-LocalPhoto.fit-display .video-outgoing {
 	object-fit: contain;
 }
 
