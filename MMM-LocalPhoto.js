@@ -430,7 +430,7 @@ Module.register("MMM-LocalPhoto", {
 			photoCurrent.style.display = "none";
 			photoBack.style.display = "none";
 			video.style.display = "block";
-			this.drawVideoBack(video, token);
+			this.drawVideoBack(video);
 			this.releasePhotoLayers();
 			this.hideEdgeFade();
 			this.updateAttribution(item);
@@ -516,11 +516,11 @@ Module.register("MMM-LocalPhoto", {
 	},
 
 	/**
-	 * applyBlur for videos: redraw a small, blurred, gray, darkened copy of the video
-	 * about 10 times a second (the same look as the photo backdrop) until the
-	 * next item starts. CSS scales it up to the screen.
+	 * applyBlur for videos: a still, blurred, gray, darkened copy of the video's
+	 * first frame (the same look as the photo backdrop), drawn once into a small
+	 * canvas. CSS scales it up to the screen.
 	 */
-	drawVideoBack (video, token) {
+	drawVideoBack (video) {
 		const vb = this.wrapper?.querySelector(".video-back");
 		if (!vb) return;
 		const box = vb.parentElement.getBoundingClientRect();
@@ -528,21 +528,12 @@ Module.register("MMM-LocalPhoto", {
 		vb.height = Math.max(1, Math.round(box.height / 4));
 		vb.style.display = "block";
 		const ctx = vb.getContext("2d");
-		let last = 0;
-		const draw = (now) => {
-			if (token !== this.playToken || vb.style.display === "none") return;
-			if (now - last >= 100 && video.videoWidth) {
-				last = now;
-				const iw = video.videoWidth, ih = video.videoHeight;
-				const k = Math.max(vb.width / iw, vb.height / ih);
-				ctx.filter = LOCALPHOTO_BACKDROP_FILTER;
-				ctx.drawImage(video, (vb.width - iw * k) / 2, (vb.height - ih * k) / 2, iw * k, ih * k);
-				ctx.filter = "none";
-			}
-			if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(draw);
-			else requestAnimationFrame(draw);
-		};
-		draw(performance.now()); // first frame now
+		const iw = video.videoWidth, ih = video.videoHeight;
+		if (!iw || !ih) return;
+		const k = Math.max(vb.width / iw, vb.height / ih);
+		ctx.filter = LOCALPHOTO_BACKDROP_FILTER;
+		ctx.drawImage(video, (vb.width - iw * k) / 2, (vb.height - ih * k) / 2, iw * k, ih * k);
+		ctx.filter = "none";
 	},
 
 	/** Videos are shown without the edge fade; the next photo brings it back. */
