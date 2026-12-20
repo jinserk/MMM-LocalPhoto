@@ -13,7 +13,9 @@ Module.register("MMM-LocalPhoto", {
 		mediaDir: "media",
 		rescanIntervalSeconds: 300, // fallback rescan; file changes are picked up immediately anyway
 
-		mode: "all", // what to show: "all", "photosOnly" or "videosOnly"
+		// what to show: "all", "photosOnly" or "videosOnly". A browser can override
+		// it with ?mode=photosOnly in its own URL (e.g. a display too weak for video).
+		mode: "all",
 		// How photos are drawn: "css" (background image) or "canvas". A browser can
 		// override this with ?photoRenderer=canvas in its own URL, so one display
 		// (e.g. a Raspberry Pi kiosk) can switch without affecting other clients.
@@ -136,9 +138,9 @@ Module.register("MMM-LocalPhoto", {
 		return s.endsWith("%") ? { pct: Math.min(n, 50) } : { px: n };
 	},
 
-	/** The configured mode; anything else falls back to "all". */
+	/** ?mode= in this page's URL, else the configured mode; anything else falls back to "all". */
 	normalizeMode () {
-		const mode = this.config.mode;
+		const mode = new URLSearchParams(location.search).get("mode") || this.config.mode;
 		if (["all", "photosOnly", "videosOnly"].includes(mode)) return mode;
 		Log.warn(`${this.name}: unknown mode "${mode}" (use "all", "photosOnly" or "videosOnly"); showing all`);
 		return "all";

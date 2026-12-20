@@ -44,7 +44,7 @@ Put your files in `MMM-LocalPhoto/media/`, or point `mediaDir` at any folder.
 |---|---|---|
 | `mediaDir` | `"media"` | Folder to scan (recursively). Relative paths are relative to the module folder. Read on the server only. |
 | `photoRenderer` | `"css"` | How photos are drawn: `"css"` (background image) or `"canvas"`. A browser can override it with `?photoRenderer=canvas` in its URL (see below). |
-| `mode` | `"all"` | What to show: `"all"` (photos and videos), `"photosOnly"` or `"videosOnly"`. |
+| `mode` | `"all"` | What to show: `"all"` (photos and videos), `"photosOnly"` or `"videosOnly"`. A browser can override it with `?mode=photosOnly` in its URL, e.g. on a display too weak to play the videos. |
 | `rescanIntervalSeconds` | `300` | Fallback full rescan; `0` disables it. Changes are normally picked up within ~2 s via file watching. |
 | `displayDurationSeconds` | `30` | How long each photo is shown. |
 | `transitionDurationSeconds` | `2` | Fade-in duration. |
@@ -105,6 +105,12 @@ http://<mirror>:8080/?photoRenderer=canvas
 The setting survives MagicMirror's automatic reloads. Videos aren't affected by it.
 
 To save memory, the hidden photo (decoded image and canvases) is freed while a video plays. With the canvas renderer the module also pauses 1 s between two videos (`video.switchDelayMs`), so two hardware decoders never hold GPU memory at the same time.
+
+If such a display also cannot play the videos smoothly, show it photos only. URL options combine:
+
+```
+http://<mirror>:8080/?photoRenderer=canvas&mode=photosOnly
+```
 
 ### Native video player
 
