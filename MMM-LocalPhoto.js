@@ -427,12 +427,22 @@ Module.register("MMM-LocalPhoto", {
 		};
 		video.onloadeddata = () => {
 			if (token !== this.playToken) return;
-			photoCurrent.style.display = "none";
-			photoBack.style.display = "none";
+			// fade the video (and its backdrop) in over the photo, then drop the photo
+			const vb = w.querySelector(".video-back");
 			video.style.display = "block";
 			this.drawVideoBack(video);
-			this.releasePhotoLayers();
-			this.hideEdgeFade();
+			this.fade("fade-in", video, vb);
+			// the black-background edge fade is for photos only
+			const overlay = w.querySelector(".edge-fade");
+			if (overlay) overlay.style.display = "none";
+			this.fadeDims = null;
+			if (this.applyBlur) this.placeEdgeFade(video.videoWidth, video.videoHeight, ".video-current");
+			setTimeout(() => {
+				if (token !== this.playToken) return;
+				photoCurrent.style.display = "none";
+				photoBack.style.display = "none";
+				this.releasePhotoLayers();
+			}, this.transitionMs());
 			this.updateAttribution(item);
 			this.updateInfo(item);
 			if (v.autoplay) video.play().catch(() => {});
@@ -469,12 +479,24 @@ Module.register("MMM-LocalPhoto", {
 
 		img.onload = () => {
 			if (token !== this.playToken) return;
-			video.pause();
-			video.removeAttribute("src");
-			video.load(); // release the decoder
-			video.style.display = "none";
 			const vb = w.querySelector(".video-back");
-			if (vb) vb.style.display = "none";
+			const stopVideo = () => {
+				video.pause();
+				video.removeAttribute("src");
+				video.load(); // release the decoder
+				video.style.display = "none";
+				if (vb) vb.style.display = "none";
+				video.classList.remove("fade-in", "fade-out");
+				vb?.classList.remove("fade-in", "fade-out");
+				this.maskEdges(null, ".video-current");
+			};
+			if (video.style.display === "block") {
+				// fade the video out over the new photo, then release the decoder
+				this.fade("fade-out", video, vb);
+				setTimeout(() => token === this.playToken && stopVideo(), this.transitionMs());
+			} else {
+				stopVideo();
+			}
 			photoCurrent.style.display = "block";
 			photoBack.style.display = "block";
 
@@ -536,12 +558,19 @@ Module.register("MMM-LocalPhoto", {
 		ctx.filter = "none";
 	},
 
-	/** Videos are shown without the edge fade; the next photo brings it back. */
-	hideEdgeFade () {
-		const fade = this.wrapper?.querySelector(".edge-fade");
-		if (fade) fade.style.display = "none";
-		this.maskEdges(null);
-		this.fadeDims = null;
+	/** Restart a fade animation ("fade-in" or "fade-out") on the given elements. */
+	fade (cls, ...els) {
+		for (const el of els) {
+			if (!el) continue;
+			el.classList.remove("fade-in", "fade-out");
+			void el.offsetWidth; // restart the animation
+			el.classList.add(cls);
+		}
+	},
+
+	/** Transition length in ms (transitionDurationSeconds). */
+	transitionMs () {
+		return (this.config.transitionDurationSeconds || 2) * 1000;
 	},
 
 	/**
@@ -567,18 +596,19 @@ Module.register("MMM-LocalPhoto", {
 
 	/**
 	 * Fade the edges of an item of size mw x mh: over a black background with
-	 * black overlays, over the blurred backdrop (applyBlur) with a mask on the
-	 * photo, so its edges melt into the backdrop.
+	 * black overlays (photos only), over the blurred backdrop (applyBlur) with a
+	 * mask on the photo or video (`target`), so its edges melt into the backdrop.
 	 */
-	placeEdgeFade (mw, mh) {
+	placeEdgeFade (mw, mh, target = ".photo-current") {
 		if (!this.edgeFade || !this.wrapper) return;
 		if (this.config.displayStyle === "absolute" && this.config.absoluteOptions?.enabled) return;
-		this.fadeDims = [mw, mh];
+		this.fadeDims = [mw, mh, target];
 		const g = this.edgeFadeGeometry(mw, mh);
 		if (this.applyBlur) {
-			this.maskEdges(g);
+			this.maskEdges(g, target);
 			return;
 		}
+		if (target !== ".photo-current") return;
 		const fade = this.wrapper.querySelector(".edge-fade");
 		if (!fade) return;
 		if (!g) {
@@ -612,9 +642,9 @@ Module.register("MMM-LocalPhoto", {
 		}
 	},
 
-	/** applyBlur: CSS mask on the photo, transparent at its faded edges (same eased ramp). null clears it. */
-	maskEdges (g) {
-		const pc = this.wrapper?.querySelector(".photo-current");
+	/** applyBlur: CSS mask on `target`, transparent at its faded edges (same eased ramp). null clears it. */
+	maskEdges (g, target) {
+		const pc = this.wrapper?.querySelector(target);
 		if (!pc) return;
 		if (!g) {
 			pc.style.maskImage = "none";
